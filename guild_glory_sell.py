@@ -13,6 +13,8 @@ import string
 import re
 import os
 import logging
+import threading
+import functools
 from typing import Dict, List, Optional
 
 # ========== CONFIGURATION ==========
@@ -51,11 +53,21 @@ def get_user_data(user_id: int, key: str = None):
 
 # ========== DATABASE ==========
 DB_PATH = "premium_glory.db"
+DB_LOCK = threading.RLock()
+
+def db_locked(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with DB_LOCK:
+            return func(*args, **kwargs)
+    return wrapper
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+@db_locked
 def init_db():
     conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA busy_timeout = 60000")
     conn.execute("PRAGMA journal_mode = WAL")
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS users (
@@ -121,8 +133,8 @@ def init_db():
     conn.close()
 
 def get_connection():
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.execute("PRAGMA busy_timeout = 30000")
+    conn = sqlite3.connect(DB_PATH, timeout=60)
+    conn.execute("PRAGMA busy_timeout = 60000")
     return conn
 
 def dict_factory(cursor, row):
@@ -131,6 +143,7 @@ def dict_factory(cursor, row):
         d[col[0]] = row[idx]
     return d
 
+@db_locked
 def get_user(user_id: int) -> Optional[Dict]:
     conn = get_connection()
     conn.row_factory = dict_factory
@@ -140,6 +153,7 @@ def get_user(user_id: int) -> Optional[Dict]:
     conn.close()
     return user
 
+@db_locked
 def create_user(user_id: int, username: str, full_name: str):
     conn = get_connection()
     c = conn.cursor()
@@ -149,6 +163,7 @@ def create_user(user_id: int, username: str, full_name: str):
     conn.commit()
     conn.close()
 
+@db_locked
 def update_balance(user_id: int, amount: int, trans_type: str, reference: str = ""):
     conn = get_connection()
     c = conn.cursor()
@@ -161,6 +176,7 @@ def update_balance(user_id: int, amount: int, trans_type: str, reference: str = 
     conn.close()
     return new_balance
 
+@db_locked
 def create_order(user_id: int, guild_id: str, leader_uid: str) -> int:
     conn = get_connection()
     c = conn.cursor()
@@ -171,6 +187,7 @@ def create_order(user_id: int, guild_id: str, leader_uid: str) -> int:
     conn.close()
     return order_id
 
+@db_locked
 def get_active_order(user_id: int) -> Optional[Dict]:
     conn = get_connection()
     conn.row_factory = dict_factory
@@ -180,6 +197,7 @@ def get_active_order(user_id: int) -> Optional[Dict]:
     conn.close()
     return order
 
+@db_locked
 def update_order_status(order_id: int, status: str):
     conn = get_connection()
     c = conn.cursor()
@@ -187,6 +205,7 @@ def update_order_status(order_id: int, status: str):
     conn.commit()
     conn.close()
 
+@db_locked
 def update_order_details(order_id: int, **kwargs):
     if not kwargs:
         return
@@ -198,6 +217,7 @@ def update_order_details(order_id: int, **kwargs):
     conn.commit()
     conn.close()
 
+@db_locked
 def create_deposit(user_id: int, amount: int, utr: str) -> int:
     conn = get_connection()
     c = conn.cursor()
@@ -207,6 +227,7 @@ def create_deposit(user_id: int, amount: int, utr: str) -> int:
     conn.close()
     return dep_id
 
+@db_locked
 def get_pending_deposits() -> List[Dict]:
     conn = get_connection()
     conn.row_factory = dict_factory
@@ -216,6 +237,7 @@ def get_pending_deposits() -> List[Dict]:
     conn.close()
     return rows
 
+@db_locked
 def approve_deposit(deposit_id: int, admin_id: int):
     conn = get_connection()
     c = conn.cursor()
@@ -246,6 +268,7 @@ def approve_deposit(deposit_id: int, admin_id: int):
     finally:
         conn.close()
 
+@db_locked
 def reject_deposit(deposit_id: int):
     conn = get_connection()
     c = conn.cursor()
@@ -253,6 +276,7 @@ def reject_deposit(deposit_id: int):
     conn.commit()
     conn.close()
 
+@db_locked
 def get_setting(key: str) -> str:
     conn = get_connection()
     c = conn.cursor()
@@ -261,6 +285,7 @@ def get_setting(key: str) -> str:
     conn.close()
     return row[0] if row else ""
 
+@db_locked
 def set_setting(key: str, value: str):
     conn = get_connection()
     c = conn.cursor()
@@ -268,6 +293,7 @@ def set_setting(key: str, value: str):
     conn.commit()
     conn.close()
 
+@db_locked
 def get_all_users() -> List[int]:
     conn = get_connection()
     c = conn.cursor()
@@ -276,6 +302,7 @@ def get_all_users() -> List[int]:
     conn.close()
     return [row[0] for row in rows]
 
+@db_locked
 def get_statistics() -> Dict:
     conn = get_connection()
     c = conn.cursor()
@@ -295,6 +322,7 @@ def get_statistics() -> Dict:
         "pending_deposits": pending_deposits
     }
 
+@db_locked
 def log_admin_action(admin_id: int, action: str, target_id: int = None, details: str = ""):
     conn = get_connection()
     c = conn.cursor()
