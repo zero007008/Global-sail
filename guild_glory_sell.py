@@ -653,25 +653,52 @@ def approve_order_cb(call):
     order_id = int(call.data.split("_")[-1])
     conn = get_connection()
     c = conn.cursor()
-    c.execute("SELECT user_id, guild_id, leader_uid FROM orders WHERE id = ?", (order_id,))
-    order = c.fetchone()
-    if not order:
-        bot.edit_message_text("Order not found.", call.message.chat.id, call.message.message_id)
-        conn.close()
+    try:
+        # Keep balance deduction and order approval in one transaction.
+        # Opening a second connection via update_balance() while this
+        # connection holds a read transaction can cause SQLite "database is locked".
+        with DB_LOCK:
+            c.execute("SELECT user_id FROM orders WHERE id = ? AND status = 'pending_approval'", (order_id,))
+            order = c.fetchone()
+            if not order:
+                conn.rollback()
+                bot.edit_message_text("Order not found or already processed.", call.message.chat.id, call.message.message_id)
+                bot.answer_callback_query(call.id)
+                return
+            user_id = order[0]
+            c.execute("SELECT balance FROM users WHERE user_id = ?", (user_id,))
+            balance_row = c.fetchone()
+            if not balance_row:
+                conn.rollback()
+                bot.edit_message_text("User wallet not found.", call.message.chat.id, call.message.message_id)
+                bot.answer_callback_query(call.id)
+                return
+            balance = balance_row[0]
+            if balance < GLORY_PRICE:
+                conn.rollback()
+                bot.edit_message_text("Insufficient balance. Order cannot be approved.", call.message.chat.id, call.message.message_id)
+                bot.answer_callback_query(call.id)
+                return
+            c.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (GLORY_PRICE, user_id))
+            c.execute("SELECT balance FROM users WHERE user_id = ?", (user_id,))
+            balance_after = c.fetchone()[0]
+            c.execute("INSERT INTO transactions (user_id, type, amount, balance_after, reference) VALUES (?, ?, ?, ?, ?)",
+                      (user_id, "order_payment", -GLORY_PRICE, balance_after, f"Order {order_id}"))
+            c.execute("UPDATE orders SET status = 'processing', current_status = 'Processing', region = 'Global', time_left = '8 Hours', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending_approval'", (order_id,))
+            if c.rowcount != 1:
+                conn.rollback()
+                bot.edit_message_text("Order was already processed. Please refresh.", call.message.chat.id, call.message.message_id)
+                bot.answer_callback_query(call.id)
+                return
+            conn.commit()
+    except Exception:
+        conn.rollback()
+        logging.exception("Failed to approve order %s", order_id)
+        bot.edit_message_text("Approval failed due to a database error. Please retry.", call.message.chat.id, call.message.message_id)
         bot.answer_callback_query(call.id)
         return
-    user_id, guild_id, leader_uid = order
-    c.execute("SELECT balance FROM users WHERE user_id = ?", (user_id,))
-    balance = c.fetchone()[0]
-    if balance < GLORY_PRICE:
-        bot.edit_message_text("Insufficient balance. Order cannot be approved.", call.message.chat.id, call.message.message_id)
+    finally:
         conn.close()
-        bot.answer_callback_query(call.id)
-        return
-    update_balance(user_id, -GLORY_PRICE, "order_payment", f"Order {order_id}")
-    c.execute("UPDATE orders SET status = 'processing', current_status = 'Processing', region = 'Global', time_left = '8 Hours', updated_at = CURRENT_TIMESTAMP WHERE id = ?", (order_id,))
-    conn.commit()
-    conn.close()
     bot.send_message(user_id, f"✅ Your Glory order has been approved and is now processing. MMK {GLORY_PRICE} deducted.")
     bot.edit_message_text(f"Order #{order_id} approved.", call.message.chat.id, call.message.message_id)
     log_admin_action(call.from_user.id, "approve_order", user_id, f"Order {order_id}")
