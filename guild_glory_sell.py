@@ -105,7 +105,8 @@ def init_db():
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )''')
     # Insert default settings if empty
-    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('upi_id', '')")
+    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('kbzpay_number', '')")
+    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('wavepay_number', '')")
     c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('qr_url', '')")
     conn.commit()
     conn.close()
@@ -302,10 +303,19 @@ def get_admin_menu():
 
 def get_payment_settings_menu():
     markup = InlineKeyboardMarkup()
-    markup.row(InlineKeyboardButton("✏️ Update UPI ID", callback_data="update_upi"),
-               InlineKeyboardButton("🖼️ Update QR Code", callback_data="update_qr"))
+    markup.row(InlineKeyboardButton("✏️ Set KBZPay Number", callback_data="update_kbzpay"))
+    markup.row(InlineKeyboardButton("✏️ Set WavePay Number", callback_data="update_wavepay"))
+    markup.row(InlineKeyboardButton("🖼️ Update Payment QR", callback_data="update_qr"))
     markup.row(InlineKeyboardButton("🗑️ Remove Payment Info", callback_data="remove_payment"))
     markup.row(InlineKeyboardButton("🔙 Back to Admin Panel", callback_data="admin_panel"))
+    return markup
+
+def get_user_payment_methods_menu():
+    markup = InlineKeyboardMarkup()
+    if get_setting("kbzpay_number"):
+        markup.row(InlineKeyboardButton("💳 KBZPay", callback_data="choose_payment_kbzpay"))
+    if get_setting("wavepay_number"):
+        markup.row(InlineKeyboardButton("💜 WavePay", callback_data="choose_payment_wavepay"))
     return markup
 
 def get_deposit_actions(deposit_id: int):
@@ -355,7 +365,7 @@ def cmd_start(message):
             f"━━━━━━━━━━━━━━━━━━\n"
             f"😊 Hello, {message.from_user.full_name}!\n"
             f"Boost Your Guild Glory Instantly And Safely.\n\n"
-            f"💸 Wallet Balance: ₹{balance}\n"
+            f"💸 Wallet Balance: MMK {balance}\n"
             f"📊 Order Status: {order_status}")
     photo_id = get_user_profile_photo(user_id)
     if photo_id:
@@ -403,22 +413,35 @@ def get_leader_uid(message):
 
 @bot.message_handler(func=lambda m: m.text == "💰 Add Balance")
 def add_balance_start(message):
-    user_id = message.from_user.id
-    upi = get_setting("upi_id")
-    qr = get_setting("qr_url")
-    if not upi or upi == "":
-        bot.reply_to(message, "No payment method configured. Please contact admin.")
+    methods = get_user_payment_methods_menu()
+    if not methods.keyboard:
+        bot.reply_to(message, "လက်ရှိ ငွေပေးချေမှုနည်းလမ်း မသတ်မှတ်ရသေးပါ။ Admin ကို ဆက်သွယ်ပါ။")
         return
-    text = f"💰 *Add Balance*\nUPI ID: `{upi}`\n"
-    if qr and qr != "":
-        try:
-            bot.send_photo(message.chat.id, qr, caption=text, parse_mode="Markdown")
-        except:
-            bot.send_message(message.chat.id, text, parse_mode="Markdown")
+    bot.send_message(message.chat.id, "💰 Balance ဖြည့်ရန် KBZPay သို့မဟုတ် WavePay ရွေးပါ။", reply_markup=methods)
+
+@bot.callback_query_handler(func=lambda call: call.data in ("choose_payment_kbzpay", "choose_payment_wavepay"))
+def choose_payment_method(call):
+    if call.data == "choose_payment_kbzpay":
+        method, number = "KBZPay", get_setting("kbzpay_number")
     else:
-        bot.send_message(message.chat.id, text, parse_mode="Markdown")
-    bot.reply_to(message, "Enter the amount you paid (₹):")
-    set_state(user_id, "waiting_amount")
+        method, number = "WavePay", get_setting("wavepay_number")
+    if not number:
+        bot.answer_callback_query(call.id, "ဒီ payment နည်းလမ်း မရနိုင်သေးပါ။")
+        return
+    set_user_data(call.from_user.id, "payment_method", method)
+    set_state(call.from_user.id, "waiting_amount")
+    qr = get_setting("qr_url")
+    text = (f"💰 *Add Balance via {method}*\\n📱 လက်ခံမည့်ဖုန်းနံပါတ်: `{number}`\\n"
+            "ငွေလွှဲပြီးနောက် Amount နဲ့ Transaction Reference ပို့ပါ။")
+    if qr:
+        try:
+            bot.send_photo(call.message.chat.id, qr, caption=text, parse_mode="Markdown")
+        except Exception:
+            bot.send_message(call.message.chat.id, text, parse_mode="Markdown")
+    else:
+        bot.send_message(call.message.chat.id, text, parse_mode="Markdown")
+    bot.send_message(call.message.chat.id, "ငွေလွှဲထားတဲ့ ပမာဏကို MMK နဲ့ ရိုက်ထည့်ပါ။ ဥပမာ 5000")
+    bot.answer_callback_query(call.id)
 
 @bot.message_handler(func=lambda m: get_state(m.from_user.id) == "waiting_amount")
 def process_amount(message):
@@ -428,27 +451,28 @@ def process_amount(message):
         if amount <= 0:
             raise ValueError
         set_user_data(user_id, "amount", amount)
-        set_state(user_id, "waiting_utr")
-        bot.reply_to(message, "Now send your **12-digit UTR number**:")
+        set_state(user_id, "waiting_payment_ref")
+        bot.reply_to(message, "ငွေလွှဲပြီးကြောင်း Transaction Reference နံပါတ်ကို ပို့ပါ။")
     except:
         bot.reply_to(message, "Invalid amount. Enter a positive number.")
 
-@bot.message_handler(func=lambda m: get_state(m.from_user.id) == "waiting_utr")
-def process_utr(message):
+@bot.message_handler(func=lambda m: get_state(m.from_user.id) == "waiting_payment_ref")
+def process_payment_reference(message):
     user_id = message.from_user.id
-    utr = message.text.strip()
-    if not re.match(r'^\d{10,12}$', utr):
-        bot.reply_to(message, "UTR must be 10-12 digits. Try again.")
+    reference = message.text.strip()
+    if not re.match(r'^[A-Za-z0-9-]{4,40}$', reference):
+        bot.reply_to(message, "Reference နံပါတ် မမှန်ပါ။ စာလုံး/ဂဏန်း 4 မှ 40 လုံးအတွင်း ပြန်ပို့ပါ။")
         return
     amount = get_user_data(user_id, "amount")
+    method = get_user_data(user_id, "payment_method") or "Unknown"
     user = get_user(user_id)
-    deposit_id = create_deposit(user_id, amount, utr)
+    deposit_id = create_deposit(user_id, amount, reference)
     for admin_id in ADMIN_IDS:
         bot.send_message(admin_id,
-            f"💸 New Deposit Request\nDeposit ID: {deposit_id}\nUser: {user['full_name']} (@{user['username']})\n"
-            f"User ID: {user_id}\nAmount: ₹{amount}\nUTR: {utr}",
+            f"💸 ငွေဖြည့်တောင်းဆိုမှုအသစ်\\nDeposit ID: {deposit_id}\\nUser: {user['full_name']} (@{user['username']})\\n"
+            f"User ID: {user_id}\\nPayment: {method}\\nAmount: {amount:,} MMK\\nReference: {reference}",
             reply_markup=get_deposit_actions(deposit_id))
-    bot.reply_to(message, "✅ Deposit request sent. You'll be notified once approved.")
+    bot.reply_to(message, "✅ ငွေဖြည့်တောင်းဆိုမှု ပို့ပြီးပါပြီ။ Admin စစ်ဆေးပြီးရင် Balance ထည့်ပေးပါမယ်။")
     clear_state(user_id)
 
 @bot.message_handler(func=lambda m: m.text == "💼 My Balance")
@@ -472,7 +496,7 @@ def my_status(message):
 @bot.message_handler(func=lambda m: m.text == "ℹ️ Help")
 def help_command(message):
     text = ("🏵 *How To Use Bot:*\n\n"
-            "1️⃣ *Add Balance:* Tap '💰 Add Balance', pay via UPI, send UTR.\n"
+            "1️⃣ *Add Balance:* Tap '💰 Add Balance', pay via KBZPay/WavePay, send transaction reference.\n"
             "2️⃣ *Buy Glory:* Ensure ₹110+ balance, enter Guild ID and Leader UID.\n"
             "3️⃣ *Track Status:* Use '📊 My Status' for real-time progress.")
     bot.send_message(message.chat.id, text, parse_mode="Markdown", reply_markup=get_help_inline())
@@ -812,25 +836,44 @@ def admin_payment(call):
     if call.from_user.id not in ADMIN_IDS:
         bot.answer_callback_query(call.id, "Unauthorized")
         return
-    upi = get_setting("upi_id")
+    kbz = get_setting("kbzpay_number")
+    wave = get_setting("wavepay_number")
     qr = get_setting("qr_url")
-    text = (f"💳 *Payment Settings*\n\n"
-            f"Current UPI ID: `{upi if upi else 'Not set'}`\n"
-            f"Current QR Code: {qr if qr else 'Not set'}\n\n"
-            f"Use the buttons below to update or remove:")
+    text = (f"💳 *Payment Settings*\\n\\nKBZPay: {kbz or 'မသတ်မှတ်ရသေး'}\\n"
+            f"WavePay: {wave or 'မသတ်မှတ်ရသေး'}\\nQR Code: {qr or 'မသတ်မှတ်ရသေး'}")
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id,
                           parse_mode="Markdown", reply_markup=get_payment_settings_menu())
     bot.answer_callback_query(call.id)
 
-@bot.callback_query_handler(func=lambda call: call.data == "update_upi")
-def update_upi(call):
+@bot.callback_query_handler(func=lambda call: call.data in ("update_kbzpay", "update_wavepay"))
+def update_local_payment_number(call):
     if call.from_user.id not in ADMIN_IDS:
         bot.answer_callback_query(call.id, "Unauthorized")
         return
-    bot.edit_message_text("Send the new **UPI ID** (e.g., name@bank):",
+    if call.data == "update_kbzpay":
+        state, label = "waiting_new_kbzpay", "KBZPay"
+    else:
+        state, label = "waiting_new_wavepay", "WavePay"
+    bot.edit_message_text(f"{label} လက်ခံမည့်ဖုန်းနံပါတ်ကို ပို့ပါ။",
                           call.message.chat.id, call.message.message_id)
-    set_state(call.from_user.id, "waiting_new_upi")
+    set_state(call.from_user.id, state)
     bot.answer_callback_query(call.id)
+
+@bot.message_handler(func=lambda m: get_state(m.from_user.id) in ("waiting_new_kbzpay", "waiting_new_wavepay"))
+def save_local_payment_number(message):
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    state = get_state(message.from_user.id)
+    number = re.sub(r"[\\s-]", "", message.text or "")
+    if not re.match(r"^\\+?[0-9]{7,15}$", number):
+        bot.reply_to(message, "ဖုန်းနံပါတ် မမှန်ပါ။ ဥပမာ 09xxxxxxxxx")
+        return
+    key = "kbzpay_number" if state == "waiting_new_kbzpay" else "wavepay_number"
+    set_setting(key, number)
+    label = "KBZPay" if key == "kbzpay_number" else "WavePay"
+    clear_state(message.from_user.id)
+    bot.reply_to(message, f"✅ {label} နံပါတ် သိမ်းပြီးပါပြီ။")
+    bot.send_message(message.chat.id, "💳 Payment Settings", reply_markup=get_payment_settings_menu())
 
 @bot.callback_query_handler(func=lambda call: call.data == "update_qr")
 def update_qr(call):
@@ -847,27 +890,14 @@ def remove_payment(call):
     if call.from_user.id not in ADMIN_IDS:
         bot.answer_callback_query(call.id, "Unauthorized")
         return
-    set_setting("upi_id", "")
+    set_setting("kbzpay_number", "")
+    set_setting("wavepay_number", "")
     set_setting("qr_url", "")
     bot.edit_message_text("✅ Payment information cleared. Users will see 'No payment method configured'.", 
                           call.message.chat.id, call.message.message_id)
     # Optionally go back to payment settings
     admin_payment(call)
     bot.answer_callback_query(call.id)
-
-@bot.message_handler(func=lambda m: get_state(m.from_user.id) == "waiting_new_upi")
-def set_new_upi(message):
-    if message.from_user.id not in ADMIN_IDS:
-        return
-    new_upi = message.text.strip()
-    if new_upi:
-        set_setting("upi_id", new_upi)
-        bot.reply_to(message, f"✅ UPI ID updated to: `{new_upi}`", parse_mode="Markdown")
-    else:
-        bot.reply_to(message, "❌ Invalid UPI ID. Not updated.")
-    clear_state(message.from_user.id)
-    # Return to payment settings
-    bot.send_message(message.chat.id, "💳 *Payment Settings*", parse_mode="Markdown", reply_markup=get_payment_settings_menu())
 
 @bot.message_handler(func=lambda m: get_state(m.from_user.id) == "waiting_new_qr")
 def set_new_qr(message):
