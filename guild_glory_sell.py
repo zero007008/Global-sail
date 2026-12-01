@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Premium Glory Service Bot - Telebot
-Fixed payment settings: update UPI ID, update QR, remove both.
+Myanmar payment settings: KBZPay, WavePay and QR code.
 User profile photo on start, full admin panel.
 """
 
@@ -384,7 +384,7 @@ def buy_glory(message):
     user_id = message.from_user.id
     user = get_user(user_id)
     if user['balance'] < GLORY_PRICE:
-        bot.reply_to(message, f"Insufficient Balance. Minimum ₹{GLORY_PRICE} required.\nYour balance: ₹{user['balance']}")
+        bot.reply_to(message, f"Insufficient Balance. Minimum MMK {GLORY_PRICE} required.\nYour balance: MMK {user['balance']}")
         return
     set_state(user_id, "waiting_guild_id")
     bot.reply_to(message, "Step 1: Please send your **Guild ID** (e.g., 12345):")
@@ -406,7 +406,7 @@ def get_leader_uid(message):
     for admin_id in ADMIN_IDS:
         bot.send_message(admin_id,
             f"🆕 New Order Pending!\nOrder ID: {order_id}\nUser: {user['full_name']} (@{user['username']})\n"
-            f"User ID: {user_id}\nGuild ID: {guild_id}\nLeader UID: {leader_uid}\nBalance: ₹{user['balance']}",
+            f"User ID: {user_id}\nGuild ID: {guild_id}\nLeader UID: {leader_uid}\nBalance: MMK {user['balance']}",
             reply_markup=get_order_actions(order_id))
     bot.reply_to(message, "✅ Order submitted to admin for approval.")
     clear_state(user_id)
@@ -431,7 +431,7 @@ def choose_payment_method(call):
     set_user_data(call.from_user.id, "payment_method", method)
     set_state(call.from_user.id, "waiting_amount")
     qr = get_setting("qr_url")
-    text = (f"💰 *Add Balance via {method}*\\n📱 လက်ခံမည့်ဖုန်းနံပါတ်: `{number}`\\n"
+    text = (f"💰 *Add Balance via {method}*\n📱 လက်ခံမည့်ဖုန်းနံပါတ်: `{number}`\n"
             "ငွေလွှဲပြီးနောက် Amount နဲ့ Transaction Reference ပို့ပါ။")
     if qr:
         try:
@@ -469,8 +469,8 @@ def process_payment_reference(message):
     deposit_id = create_deposit(user_id, amount, reference)
     for admin_id in ADMIN_IDS:
         bot.send_message(admin_id,
-            f"💸 ငွေဖြည့်တောင်းဆိုမှုအသစ်\\nDeposit ID: {deposit_id}\\nUser: {user['full_name']} (@{user['username']})\\n"
-            f"User ID: {user_id}\\nPayment: {method}\\nAmount: {amount:,} MMK\\nReference: {reference}",
+            f"💸 ငွေဖြည့်တောင်းဆိုမှုအသစ်\nDeposit ID: {deposit_id}\nUser: {user['full_name']} (@{user['username']})\n"
+            f"User ID: {user_id}\nPayment: {method}\nAmount: {amount:,} MMK\nReference: {reference}",
             reply_markup=get_deposit_actions(deposit_id))
     bot.reply_to(message, "✅ ငွေဖြည့်တောင်းဆိုမှု ပို့ပြီးပါပြီ။ Admin စစ်ဆေးပြီးရင် Balance ထည့်ပေးပါမယ်။")
     clear_state(user_id)
@@ -478,7 +478,7 @@ def process_payment_reference(message):
 @bot.message_handler(func=lambda m: m.text == "💼 My Balance")
 def my_balance(message):
     user = get_user(message.from_user.id)
-    bot.reply_to(message, f"💸 *Wallet Balance:* ₹{user['balance']}\n\nUse '💰 Add Balance' to recharge.", parse_mode="Markdown")
+    bot.reply_to(message, f"💸 *Wallet Balance:* MMK {user['balance']}\n\nUse '💰 Add Balance' to recharge.", parse_mode="Markdown")
 
 @bot.message_handler(func=lambda m: m.text == "📊 My Status")
 def my_status(message):
@@ -497,7 +497,7 @@ def my_status(message):
 def help_command(message):
     text = ("🏵 *How To Use Bot:*\n\n"
             "1️⃣ *Add Balance:* Tap '💰 Add Balance', pay via KBZPay/WavePay, send transaction reference.\n"
-            "2️⃣ *Buy Glory:* Ensure ₹110+ balance, enter Guild ID and Leader UID.\n"
+            "2️⃣ *Buy Glory:* Ensure the required MMK balance, enter Guild ID and Leader UID.\n"
             "3️⃣ *Track Status:* Use '📊 My Status' for real-time progress.")
     bot.send_message(message.chat.id, text, parse_mode="Markdown", reply_markup=get_help_inline())
 
@@ -538,7 +538,7 @@ def admin_users(call):
     conn.close()
     text = "👥 *Recent Users:*\n\n"
     for u in users:
-        text += f"`{u[0]}` - {u[1]} (@{u[2]}) - ₹{u[3]}\n"
+        text += f"`{u[0]}` - {u[1]} (@{u[2]}) - MMK {u[3]}\n"
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="Markdown")
     bot.answer_callback_query(call.id)
 
@@ -553,7 +553,7 @@ def admin_deposits(call):
         bot.answer_callback_query(call.id)
         return
     for dep in deposits:
-        text = f"Deposit #{dep['id']}\nUser: {dep['user_id']}\nAmount: ₹{dep['amount']}\nUTR: {dep['utr']}"
+        text = f"Deposit #{dep['id']}\nUser: {dep['user_id']}\nAmount: MMK {dep['amount']}\nReference: {dep['utr']}"
         bot.send_message(call.message.chat.id, text, reply_markup=get_deposit_actions(dep['id']))
     bot.delete_message(call.message.chat.id, call.message.message_id)
     bot.answer_callback_query(call.id)
@@ -567,7 +567,7 @@ def approve_deposit_cb(call):
     result = approve_deposit(dep_id, call.from_user.id)
     if result:
         user_id, amount = result
-        bot.send_message(user_id, f"✅ Your deposit of ₹{amount} has been approved and added to your wallet.")
+        bot.send_message(user_id, f"✅ Your deposit of MMK {amount} has been approved and added to your wallet.")
         bot.edit_message_text(f"Deposit #{dep_id} approved.", call.message.chat.id, call.message.message_id)
     else:
         bot.edit_message_text("Failed to approve deposit.", call.message.chat.id, call.message.message_id)
@@ -631,7 +631,7 @@ def approve_order_cb(call):
     c.execute("UPDATE orders SET status = 'processing', current_status = 'Processing', region = 'Global', time_left = '8 Hours', updated_at = CURRENT_TIMESTAMP WHERE id = ?", (order_id,))
     conn.commit()
     conn.close()
-    bot.send_message(user_id, f"✅ Your Glory order has been approved and is now processing. ₹{GLORY_PRICE} deducted.")
+    bot.send_message(user_id, f"✅ Your Glory order has been approved and is now processing. MMK {GLORY_PRICE} deducted.")
     bot.edit_message_text(f"Order #{order_id} approved.", call.message.chat.id, call.message.message_id)
     log_admin_action(call.from_user.id, "approve_order", user_id, f"Order {order_id}")
     bot.answer_callback_query(call.id)
@@ -676,8 +676,8 @@ def cmd_add_balance(message):
         user_id = int(parts[1])
         amount = int(parts[2])
         update_balance(user_id, amount, "admin_add", f"Admin {message.from_user.id}")
-        log_admin_action(message.from_user.id, "add_balance", user_id, f"Added ₹{amount}")
-        bot.reply_to(message, f"✅ Added ₹{amount} to user {user_id}")
+        log_admin_action(message.from_user.id, "add_balance", user_id, f"Added MMK {amount}")
+        bot.reply_to(message, f"✅ Added MMK {amount} to user {user_id}")
     except:
         bot.reply_to(message, "Invalid input.")
 
@@ -693,8 +693,8 @@ def cmd_remove_balance(message):
         user_id = int(parts[1])
         amount = int(parts[2])
         update_balance(user_id, -amount, "admin_remove", f"Admin {message.from_user.id}")
-        log_admin_action(message.from_user.id, "remove_balance", user_id, f"Removed ₹{amount}")
-        bot.reply_to(message, f"✅ Removed ₹{amount} from user {user_id}")
+        log_admin_action(message.from_user.id, "remove_balance", user_id, f"Removed MMK {amount}")
+        bot.reply_to(message, f"✅ Removed MMK {amount} from user {user_id}")
     except:
         bot.reply_to(message, "Invalid input.")
 
@@ -839,8 +839,8 @@ def admin_payment(call):
     kbz = get_setting("kbzpay_number")
     wave = get_setting("wavepay_number")
     qr = get_setting("qr_url")
-    text = (f"💳 *Payment Settings*\\n\\nKBZPay: {kbz or 'မသတ်မှတ်ရသေး'}\\n"
-            f"WavePay: {wave or 'မသတ်မှတ်ရသေး'}\\nQR Code: {qr or 'မသတ်မှတ်ရသေး'}")
+    text = (f"💳 *Payment Settings*\n\nKBZPay: {kbz or 'မသတ်မှတ်ရသေး'}\n"
+            f"WavePay: {wave or 'မသတ်မှတ်ရသေး'}\nQR Code: {qr or 'မသတ်မှတ်ရသေး'}")
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id,
                           parse_mode="Markdown", reply_markup=get_payment_settings_menu())
     bot.answer_callback_query(call.id)
@@ -864,8 +864,8 @@ def save_local_payment_number(message):
     if message.from_user.id not in ADMIN_IDS:
         return
     state = get_state(message.from_user.id)
-    number = re.sub(r"[\\s-]", "", message.text or "")
-    if not re.match(r"^\\+?[0-9]{7,15}$", number):
+    number = re.sub(r"[\s-]", "", message.text or "")
+    if not re.match(r"^\+?[0-9]{7,15}$", number):
         bot.reply_to(message, "ဖုန်းနံပါတ် မမှန်ပါ။ ဥပမာ 09xxxxxxxxx")
         return
     key = "kbzpay_number" if state == "waiting_new_kbzpay" else "wavepay_number"
@@ -922,7 +922,7 @@ def admin_stats(call):
     stats = get_statistics()
     text = (f"📊 *Statistics Dashboard*\n\n"
             f"👥 Total Users: {stats['total_users']}\n"
-            f"💰 Total Deposits: ₹{stats['total_deposits']}\n"
+            f"💰 Total Deposits: MMK {stats['total_deposits']}\n"
             f"✅ Completed Orders: {stats['completed_orders']}\n"
             f"⏳ Pending Deposits: {stats['pending_deposits']}")
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="Markdown")
