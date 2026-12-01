@@ -213,17 +213,32 @@ def get_pending_deposits() -> List[Dict]:
 def approve_deposit(deposit_id: int, admin_id: int):
     conn = get_connection()
     c = conn.cursor()
-    c.execute("SELECT user_id, amount FROM deposits WHERE id = ?", (deposit_id,))
-    deposit = c.fetchone()
-    if not deposit:
+    try:
+        c.execute("SELECT user_id, amount, status FROM deposits WHERE id = ?", (deposit_id,))
+        deposit = c.fetchone()
+        if not deposit or deposit[2] != "pending":
+            conn.close()
+            return None
+        user_id, amount, _ = deposit
+        c.execute("UPDATE deposits SET status = 'approved', processed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'", (deposit_id,))
+        if c.rowcount != 1:
+            conn.rollback()
+            conn.close()
+            return None
+        c.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amount, user_id))
+        c.execute("SELECT balance FROM users WHERE user_id = ?", (user_id,))
+        balance_after = c.fetchone()[0]
+        c.execute("INSERT INTO transactions (user_id, type, amount, balance_after, reference) VALUES (?, ?, ?, ?, ?)",
+                  (user_id, "deposit", amount, balance_after, f"Deposit ID {deposit_id}"))
+        c.execute("INSERT INTO admin_logs (admin_id, action, target_id, details) VALUES (?, ?, ?, ?)",
+                  (admin_id, "approve_deposit", user_id, f"Deposit {deposit_id}"))
+        conn.commit()
+        return user_id, amount
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
         conn.close()
-        return None
-    user_id, amount = deposit
-    c.execute("UPDATE deposits SET status = 'approved', processed_at = CURRENT_TIMESTAMP WHERE id = ?", (deposit_id,))
-    update_balance(user_id, amount, "deposit", f"Deposit ID {deposit_id}")
-    conn.commit()
-    conn.close()
-    return user_id, amount
 
 def reject_deposit(deposit_id: int):
     conn = get_connection()
