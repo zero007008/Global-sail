@@ -12,6 +12,7 @@ import random
 import string
 import re
 import os
+import logging
 from typing import Dict, List, Optional
 
 # ========== CONFIGURATION ==========
@@ -50,9 +51,12 @@ def get_user_data(user_id: int, key: str = None):
 
 # ========== DATABASE ==========
 DB_PATH = "premium_glory.db"
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA journal_mode = WAL")
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS users (
         user_id INTEGER PRIMARY KEY,
@@ -117,7 +121,9 @@ def init_db():
     conn.close()
 
 def get_connection():
-    return sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    return conn
 
 def dict_factory(cursor, row):
     d = {}
