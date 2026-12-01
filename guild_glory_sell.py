@@ -21,6 +21,11 @@ FORCE_JOIN_CHANNEL = os.getenv("FORCE_JOIN_CHANNEL", "").strip()
 GLORY_PRICE = int(os.getenv("GLORY_PRICE", "110"))
 DEFAULT_PHOTO_URL = os.getenv("DEFAULT_PHOTO_URL", "https://telegra.ph/file/3f3e7f8a0c5b2a1d0e9f7.png")
 
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN is missing. Add it in Railway Variables.")
+if not ADMIN_IDS:
+    raise RuntimeError("ADMIN_IDS is missing. Add your Telegram numeric user ID in Railway Variables.")
+
 bot = telebot.TeleBot(BOT_TOKEN)
 
 # ========== FSM STATE ==========
@@ -930,10 +935,6 @@ def admin_stats(call):
 
 # ========== MAIN ==========
 if __name__ == "__main__":
-    if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN environment variable is required.")
-    if not ADMIN_IDS:
-        raise RuntimeError("Set ADMIN_IDS to your Telegram numeric user ID(s), comma-separated.")
     init_db()
     print("Bot is running...")
     bot.infinity_polling()
